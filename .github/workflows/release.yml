@@ -154,7 +154,8 @@ jobs:
 
       # The `build` matrix (workflow_dispatch `only` keeps one; a tag push builds all).
       #   signing  which secrets gate the signed path; `none` = always unsigned
-      #   Windows  NSIS → Premation-Setup-Windows.exe
+      #   Windows  NSIS → Premation-Installer-Windows.exe (+ latest.yml), wrapped in
+      #            the setup window Premation-Setup-Windows.exe (scripts/buildSetup.cjs)
       #   macOS    BOTH architectures in ONE job, deliberately: two jobs would
       #            each publish their own latest-mac.yml and the second would
       #            overwrite the first, leaving one architecture unable to update.
@@ -644,6 +645,50 @@ jobs:
           fi
           npx electron-builder ${{ matrix.args }} --publish never
 
+      # ── Windows: the setup window people download ──
+      # Premation-Setup-Windows.exe = native/setup's WebView2 stub + its page +
+      # the NSIS installer just packaged (Premation-Installer-Windows.exe), see
+      # scripts/buildSetup.cjs. The NSIS installer still ships on its own:
+      # latest.yml points auto-update at it. The publish step below re-runs
+      # electron-builder, so the NSIS bytes inside the setup are this build's,
+      # not the re-published one's (same code, same version).
+      # The stub is C++ (clang-cl over the MSVC STL), as the engine is.
+      - name: Toolchain for the setup window (Windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        uses: ./.github/actions/windows-llvm
+
+      - name: Ninja for the setup window (Windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: choco install ninja --no-progress -y
+
+      - name: Build the setup window (Windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/buildSetupStub.cjs
+          node scripts/buildSetup.cjs
+
+      # Signed BEFORE the verification step below, which checks every .exe.
+      # The stub is never signed on its own: data appended after a signature
+      # would break it (buildSetup.cjs refuses a signed stub).
+      - name: Sign the setup window (Windows)
+        if: ${{ matrix.os == 'windows-latest' && needs.verify.outputs.signWin == 'true' }}
+        shell: pwsh
+        env:
+          WIN_CSC: ${{ secrets.WIN_CSC_LINK }}
+          WIN_PW: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'setup-sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CSC))
+          $signtool = Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin/*/x64/signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+          Get-ChildItem -Path release -Recurse -Filter Premation-Setup-Windows.exe | ForEach-Object {
+            & $signtool.FullName sign /f $pfx /p $env:WIN_PW /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "Premation Setup" $_.FullName
+            if ($LASTEXITCODE -ne 0) { Remove-Item $pfx; exit 1 }
+          }
+          Remove-Item $pfx
+
       # ── The engine is inside every package ──
       # stageEngine.cjs already refuses to package without it; this checks the
       # output, where a filter or signing mistake would drop it silently.
@@ -803,6 +848,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder ${{ matrix.args }} --publish always
+
+      # electron-builder publishes only its own artifacts; the setup window is
+      # uploaded beside them, to the same draft (electron-builder.yml publish).
+      - name: Publish the setup window to the draft release (Windows)
+        if: ${{ startsWith(inputs.ref, 'v') && matrix.os == 'windows-latest' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          files=(release/**/Premation-Setup-Windows.exe)
+          [ "${#files[@]}" = 1 ] || { echo "::error::expected one Premation-Setup-Windows.exe, found ${#files[@]}"; exit 1; }
+          gh release upload "$TAG" "${files[0]}" --repo "$GITHUB_REPOSITORY" --clobber
 
       # The release is a DRAFT, so a human writes the notes before anyone can
       # download this. Putting the unsigned warning in the job summary is how
