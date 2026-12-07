@@ -3,7 +3,8 @@
  */
 
 import { setEdition } from '@core/config/edition';
-import { generateVideoBytes, localMediaAvailable } from './aiMedia';
+import { api } from '@core/api/client';
+import { generate3dBytes, generateVideoBytes, localMediaAvailable } from './aiMedia';
 import { AiTransportError } from './aiTransport';
 import { PREVIEW_VIDEO_MODEL } from '@motion/ai-tools';
 import type { AiMediaResult } from '@app-types/motionEditor';
@@ -80,5 +81,32 @@ describe('generateVideoBytes', () => {
   it('fails closed when local shell lacks media IPC', async () => {
     setEdition('local');
     await expect(generateVideoBytes({ prompt: 'Test prompt long enough' })).rejects.toBeInstanceOf(AiTransportError);
+  });
+});
+
+describe('generate3dBytes', () => {
+  const generate3d = jest.mocked(api.generate3d);
+  afterEach(() => {
+    clearShell();
+    generate3d.mockReset();
+  });
+
+  it('passes the selected provider to the local shell and returns GLB bytes', async () => {
+    setEdition('local');
+    const model = { ok: true, base64: 'Z2xURg==', mime: 'model/gltf-binary', extension: 'glb' };
+    const ipc = jest.fn().mockResolvedValue(model);
+    installShell(ipc);
+    const request = { prompt: 'Ceramic planter', provider: 'meshy' } as const;
+    await expect(generate3dBytes(request)).resolves.toEqual(model);
+    expect(ipc).toHaveBeenCalledWith(request);
+    expect(generate3d).not.toHaveBeenCalled();
+  });
+
+  it('keeps the local provider preference out of hosted requests', async () => {
+    setEdition('server');
+    generate3d.mockResolvedValue({ ok: true, base64: 'Z2xURg==' });
+    const prompt = 'Ceramic planter';
+    await generate3dBytes({ prompt, provider: 'meshy' });
+    expect(generate3d).toHaveBeenCalledWith({ prompt });
   });
 });
