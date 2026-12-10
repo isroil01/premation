@@ -10,8 +10,10 @@
 
 import { create } from 'zustand';
 import { PREVIEW_VIDEO_MODEL, videoModel } from '@motion/ai-tools';
+import type { Model3dProvider } from '@app-types/motionEditor';
 
 const KEY = 'motion_editor_ai_video_model';
+const MODEL_3D_PROVIDER_KEY = 'motion_editor_ai_3d_provider';
 
 function readStored(): string {
   try {
@@ -22,13 +24,32 @@ function readStored(): string {
   }
 }
 
+function readModel3dProvider(): Model3dProvider {
+  try {
+    return localStorage.getItem(MODEL_3D_PROVIDER_KEY) === 'meshy' ? 'meshy' : 'tripo';
+  } catch {
+    return 'tripo';
+  }
+}
+
 export interface AiMediaPrefsStore {
   /** A `VIDEO_MODELS` id. */
   videoModel: string;
   setVideoModel: (id: string) => void;
+  model3dProvider: Model3dProvider;
+  setModel3dProvider: (provider: Model3dProvider) => void;
 }
 
 export const useAiMediaPrefsStore = create<AiMediaPrefsStore>((set) => ({
+  model3dProvider: readModel3dProvider(),
+  setModel3dProvider: (provider) => {
+    try {
+      localStorage.setItem(MODEL_3D_PROVIDER_KEY, provider);
+    } catch {
+      /* a private window keeps it for the session */
+    }
+    set({ model3dProvider: provider });
+  },
   videoModel: readStored(),
   setVideoModel: (id) => {
     if (!videoModel(id)) return;

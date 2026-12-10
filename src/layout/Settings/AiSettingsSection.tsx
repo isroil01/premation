@@ -31,14 +31,14 @@ import {
   isAuthenticated,
   type AiKeyStatus,
   type AiProviderId,
-  type MediaProviderId,
 } from '@core/api/client';
+import type { MediaVaultProvider } from '@app-types/motionEditor';
 import { keyStorageRequiresAccount, keyStorageIsPersistent } from '@core/ai/aiKeyStore';
+import { localMediaAvailable } from '@core/ai/aiMedia';
 import {
   fetchMediaKeyStatuses,
   forgetMediaKey,
   persistMediaKey,
-  supportsMediaProviderLocally,
 } from '@core/ai/mediaKeyStore';
 import { useAiProviderStore } from '@stores/aiProviderStore';
 import { useAiMediaPrefsStore } from '@stores/aiMediaPrefsStore';
@@ -55,7 +55,7 @@ interface ProviderMeta {
 }
 
 interface MediaProviderMeta {
-  id: MediaProviderId;
+  id: MediaVaultProvider;
   label: string;
   purpose: string;
   href: string;
@@ -69,7 +69,14 @@ const PROVIDERS: readonly ProviderMeta[] = [
 ];
 
 /** Video / speech / 3D — separate vault from chat LLMs. A function: `purpose` is translated at call time. */
-function mediaProviders(): readonly MediaProviderMeta[] {
+function mediaProviders(includeMeshy: boolean): readonly MediaProviderMeta[] {
+  const meshy: MediaProviderMeta = {
+    id: 'meshy',
+    label: 'Meshy',
+    purpose: t('settings.ai.purpose.model3d', 'Text-to-3D'),
+    href: 'https://www.meshy.ai/developers/keys',
+    placeholder: 'msy_…',
+  };
   return [
   {
     id: 'fal',
@@ -92,6 +99,7 @@ function mediaProviders(): readonly MediaProviderMeta[] {
     href: 'https://platform.tripo3d.ai',
     placeholder: 'tsk_…',
   },
+  ...(includeMeshy ? [meshy] : []),
   ];
 }
 
@@ -125,10 +133,12 @@ export function AiSettingsSection(): JSX.Element {
   const [drafts, setDrafts] = useState<Partial<Record<AiProviderId, string>>>({});
   const videoModelId = useAiMediaPrefsStore((s) => s.videoModel);
   const setVideoModelId = useAiMediaPrefsStore((s) => s.setVideoModel);
-  const [mediaDrafts, setMediaDrafts] = useState<Partial<Record<MediaProviderId, string>>>({});
-  const [busy, setBusy] = useState<AiProviderId | MediaProviderId | null>(null);
+  const model3dProvider = useAiMediaPrefsStore((s) => s.model3dProvider);
+  const setModel3dProvider = useAiMediaPrefsStore((s) => s.setModel3dProvider);
+  const [mediaDrafts, setMediaDrafts] = useState<Partial<Record<MediaVaultProvider, string>>>({});
+  const [busy, setBusy] = useState<AiProviderId | MediaVaultProvider | null>(null);
   const [error, setError] = useState<string>('');
-  const [mediaStatus, setMediaStatus] = useState<Partial<Record<MediaProviderId, AiKeyStatus>>>({});
+  const [mediaStatus, setMediaStatus] = useState<Partial<Record<MediaVaultProvider, AiKeyStatus>>>({});
 
   const provider = useAiProviderStore((s) => s.provider);
   const setProvider = useAiProviderStore((s) => s.setProvider);
@@ -248,14 +258,10 @@ export function AiSettingsSection(): JSX.Element {
     }
   };
 
-  const saveMedia = async (id: MediaProviderId): Promise<void> => {
+  const saveMedia = async (id: MediaVaultProvider): Promise<void> => {
     const key = (mediaDrafts[id] ?? '').trim();
     if (!key) return;
     setError('');
-    if (!supportsMediaProviderLocally(id) && keyStorageRequiresAccount() === false) {
-      setError(t('settings.ai.error.mediaUnsupported', 'This media provider can’t be connected in this build.'));
-      return;
-    }
     setBusy(id);
     try {
       const res = await persistMediaKey(id, key);
@@ -276,7 +282,7 @@ export function AiSettingsSection(): JSX.Element {
     }
   };
 
-  const removeMedia = async (id: MediaProviderId): Promise<void> => {
+  const removeMedia = async (id: MediaVaultProvider): Promise<void> => {
     setBusy(id);
     setError('');
     try {
@@ -288,6 +294,8 @@ export function AiSettingsSection(): JSX.Element {
   };
 
   const runsLocally = !keyStorageRequiresAccount();
+  const canUseMeshy = runsLocally && localMediaAvailable();
+  const providers = mediaProviders(canUseMeshy);
 
   return (
     <div className={styles.section}>
@@ -439,7 +447,7 @@ export function AiSettingsSection(): JSX.Element {
       </p>
 
       <div className={styles.providers}>
-        {mediaProviders().map((p) => {
+        {providers.map((p) => {
           const s = mediaStatus[p.id] ?? EMPTY;
           const draft = mediaDrafts[p.id] ?? '';
           return (
@@ -520,8 +528,31 @@ export function AiSettingsSection(): JSX.Element {
           </div>
         </div>
 
+        {canUseMeshy && (
+          <div className={styles.row}>
+            <div className={styles.rowInfo}>
+              <span className={styles.rowLabel}>{t('settings.ai.default3dProvider', 'Default 3D provider')}</span>
+              <span className={styles.hint}>
+                {!(mediaStatus[model3dProvider] ?? EMPTY).present &&
+                  t('settings.ai.needs3dKey', 'Connect an API key for the selected provider.')}
+              </span>
+            </div>
+            <div className={styles.rowRight}>
+              <select
+                className={styles.select}
+                aria-label={t('settings.ai.default3dProvider', 'Default 3D provider')}
+                value={model3dProvider}
+                onChange={(e) => setModel3dProvider(e.target.value === 'meshy' ? 'meshy' : 'tripo')}
+              >
+                <option value="tripo">Tripo</option>
+                <option value="meshy">Meshy</option>
+              </select>
+            </div>
+          </div>
+        )}
+
         <p className={styles.links}>
-          {t('settings.ai.mediaKeysLinks', 'Get a media key:')} {mediaProviders().map((p, i) => (
+          {t('settings.ai.mediaKeysLinks', 'Get a media key:')} {providers.map((p, i) => (
             <span key={p.id}>
               {i > 0 ? ' · ' : ''}
               <a href={p.href} target="_blank" rel="noreferrer">{p.label}</a>
