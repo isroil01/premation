@@ -66,6 +66,12 @@ desktop shell — that is intentional BYOK, not telemetry. The `server` edition
 targets a backend service that is not part of this repository, so its cloud
 features will not work without one.
 
+In the desktop edition, **Settings → Assistant → Media** lets you connect a
+Meshy API key and select Meshy as the default 3D provider. Tripo stays the
+default until you change it. Meshy uses the current geometry model (`latest`)
+with Meshy 7 textures and imports the resulting GLB into the asset library.
+Prompts sent to Meshy can be up to 800 characters.
+
 Read the edition as a *capability*, never as a flag — see
 [`src/core/config/edition.ts`](src/core/config/edition.ts).
 

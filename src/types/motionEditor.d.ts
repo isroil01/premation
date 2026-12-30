@@ -419,7 +419,8 @@ export type AiMediaResult =
   | { ok: false; code: string; message: string };
 
 /** Media providers the desktop media vault holds keys for. */
-export type MediaVaultProvider = 'fal' | 'elevenlabs' | 'tripo';
+export type MediaVaultProvider = 'fal' | 'elevenlabs' | 'tripo' | 'meshy';
+export type Model3dProvider = Extract<MediaVaultProvider, 'tripo' | 'meshy'>;
 
 export interface ApiProxyRequest {
   path: string;
@@ -563,8 +564,8 @@ export interface MotionEditorApi {
     video?(request: { prompt: string; durationSec?: number }): Promise<AiMediaResult>;
     /** Text-to-speech via ElevenLabs. Returns base64 mp3 bytes. */
     speech?(request: { text: string; voiceId?: string }): Promise<AiMediaResult>;
-    /** Text-to-3D via Tripo. Returns base64 glb bytes. */
-    model3d?(request: { prompt: string }): Promise<AiMediaResult>;
+    /** Text-to-3D via Tripo or Meshy. Returns base64 glb bytes. */
+    model3d?(request: { prompt: string; provider?: Model3dProvider }): Promise<AiMediaResult>;
     /** Media provider keys — separate from chat LLM keys. */
     mediaKeys?: {
       status?(): Promise<Record<MediaVaultProvider, AiKeyStatus>>;

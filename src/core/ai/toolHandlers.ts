@@ -1845,7 +1845,7 @@ const generate3dModel: AiTool['handler'] = async (input, ctx) => {
   const { prompt, name: assetName } = input as { prompt: string; name?: string };
   let res: AiMediaResult;
   try {
-    res = await generate3dBytes({ prompt });
+    res = await generate3dBytes({ prompt, provider: useAiMediaPrefsStore.getState().model3dProvider });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return fail(`3D generation failed: ${message}.`);

@@ -1,30 +1,22 @@
 /**
- * Media provider key storage — counterpart to `aiKeyStore` for fal / ElevenLabs / Tripo.
+ * Media provider key storage — counterpart to `aiKeyStore` for media generation.
  */
 
 import { api } from '@core/api/client';
 import { aiRunsThroughBackend } from '@core/config/edition';
-import type { MediaProviderId } from '@core/api/client';
+import type { MediaProviderId as HostedMediaProvider } from '@core/api/client';
 import type { AiKeyStatus, MediaVaultProvider } from '@app-types/motionEditor';
 import type { PersistFailure } from './aiKeyStore';
 
-const LOCAL_MEDIA: readonly MediaVaultProvider[] = ['fal', 'elevenlabs', 'tripo'];
-
-const isLocalMedia = (p: string): p is MediaVaultProvider =>
-  (LOCAL_MEDIA as readonly string[]).includes(p);
+const HOSTED_MEDIA: readonly HostedMediaProvider[] = ['fal', 'elevenlabs', 'tripo'];
 
 const vault = () => globalThis.window?.motionEditor?.ai?.mediaKeys;
 
-export function supportsMediaProviderLocally(provider: MediaProviderId): boolean {
-  if (aiRunsThroughBackend()) return true;
-  return isLocalMedia(provider);
-}
-
-export async function fetchMediaKeyStatuses(): Promise<Partial<Record<MediaProviderId, AiKeyStatus>>> {
+export async function fetchMediaKeyStatuses(): Promise<Partial<Record<MediaVaultProvider, AiKeyStatus>>> {
   if (aiRunsThroughBackend()) {
     const all = await api.getAiKeys();
-    const out: Partial<Record<MediaProviderId, AiKeyStatus>> = {};
-    for (const p of LOCAL_MEDIA) {
+    const out: Partial<Record<MediaVaultProvider, AiKeyStatus>> = {};
+    for (const p of HOSTED_MEDIA) {
       const s = (all as Record<string, AiKeyStatus | undefined>)[p];
       if (s) out[p] = s;
     }
@@ -32,30 +24,30 @@ export async function fetchMediaKeyStatuses(): Promise<Partial<Record<MediaProvi
   }
   const status = vault()?.status;
   if (!status) return {};
-  return (await status()) as Partial<Record<MediaProviderId, AiKeyStatus>>;
+  return status();
 }
 
 export async function persistMediaKey(
-  provider: MediaProviderId,
+  provider: MediaVaultProvider,
   key: string,
 ): Promise<{ ok: boolean; reason?: PersistFailure; hint?: string }> {
   if (aiRunsThroughBackend()) {
+    if (provider === 'meshy') return { ok: false, reason: 'unsupported' };
     const res = await api.saveAiKey(provider as never, key);
     return res.ok ? { ok: true } : { ok: false, ...(res.reason ? { reason: res.reason } : {}) };
   }
-  if (!isLocalMedia(provider)) return { ok: false, reason: 'unsupported' };
   const set = vault()?.set;
   if (!set) return { ok: false, reason: 'unsupported' };
   const res = await set(provider, key);
   return { ok: true, hint: res.hint };
 }
 
-export async function forgetMediaKey(provider: MediaProviderId): Promise<{ ok: boolean }> {
+export async function forgetMediaKey(provider: MediaVaultProvider): Promise<{ ok: boolean }> {
   if (aiRunsThroughBackend()) {
+    if (provider === 'meshy') return { ok: false };
     await api.clearAiKey(provider as never);
     return { ok: true };
   }
-  if (!isLocalMedia(provider)) return { ok: true };
   const clear = vault()?.clear;
   if (!clear) return { ok: false };
   await clear(provider);

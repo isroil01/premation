@@ -12,7 +12,7 @@ import path from 'node:path';
 import { readFile, writeFile, rename, unlink, chmod } from 'node:fs/promises';
 import { maskKey } from './aiKeyVault';
 
-export const MEDIA_VAULT_PROVIDERS = ['fal', 'elevenlabs', 'tripo'] as const;
+export const MEDIA_VAULT_PROVIDERS = ['fal', 'elevenlabs', 'tripo', 'meshy'] as const;
 export type MediaVaultProvider = (typeof MEDIA_VAULT_PROVIDERS)[number];
 
 const isMediaProvider = (v: unknown): v is MediaVaultProvider =>

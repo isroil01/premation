@@ -5,6 +5,7 @@
  * keys never cross to the renderer.
  */
 
+import { app } from 'electron';
 import { handle } from './ipcGuard';
 import { getMediaKeyForProvider } from './mediaKeyVault';
 import { falQueueUrl, falVideoRequest, type FalAspect } from './falVideoModels';
@@ -17,6 +18,11 @@ const ENDPOINTS = {
   },
   tripo: {
     task: 'https://api.tripo3d.ai/v2/openapi/task',
+  },
+  meshy: {
+    create: 'https://api.meshy.ai/openapi/v2/text-to-3d',
+    task: 'https://api.meshy.ai/openapi/v2/tasks',
+    assets: 'https://assets.meshy.ai',
   },
 } as const;
 
@@ -242,6 +248,100 @@ export async function generate3dTripo(prompt: string): Promise<MediaResult> {
   return pollTripoTask(key, taskId);
 }
 
+type MeshyTask = {
+  id?: string;
+  status?: string;
+  output?: { model_urls?: { glb?: string } };
+  task_error?: { message?: string };
+};
+
+async function fetchMeshyTask(url: string, init: RequestInit): Promise<
+  { ok: true; task: MeshyTask } | Extract<MediaResult, { ok: false }>
+> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) });
+  } catch {
+    return { ok: false, code: 'network', message: 'Could not reach Meshy.' };
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const message = typeof body?.message === 'string' ? body.message.slice(0, 400) : '';
+    const code = res.status === 400 ? 'bad_request' : res.status === 402 ? 'insufficient_credits' : codeForStatus(res.status);
+    return { ok: false, code, message: message || `Meshy refused the request (${res.status}).` };
+  }
+  const task = await res.json().catch(() => null);
+  if (!task || typeof task !== 'object' || Array.isArray(task)) {
+    return { ok: false, code: 'provider_error', message: 'Meshy returned an invalid task response.' };
+  }
+  return { ok: true, task };
+}
+
+function meshyAssetUrl(value: unknown): URL | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.origin === ENDPOINTS.meshy.assets && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function generate3dMeshy(prompt: string): Promise<MediaResult> {
+  const trimmed = prompt.trim();
+  if (trimmed.length < 1 || trimmed.length > 800) {
+    return { ok: false, code: 'bad_request', message: 'Meshy 3D prompts must be between 1 and 800 characters.' };
+  }
+  const key = await getMediaKeyForProvider('meshy');
+  if (!key) {
+    return { ok: false, code: 'no_key', message: 'No Meshy API key is connected. Add one in Settings → Assistant → Media.' };
+  }
+  const userAgent = { 'user-agent': `premation/${app.getVersion()}` };
+  const headers = { ...userAgent, authorization: `Bearer ${key}` };
+  const created = await fetchMeshyTask(ENDPOINTS.meshy.create, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      prompt: trimmed,
+      ai_model: 'latest',
+      should_texture: true,
+      texture_model: 'meshy-7',
+      target_formats: ['glb'],
+    }),
+  });
+  if (!created.ok) return created;
+  const id = created.task.id;
+  if (typeof id !== 'string' || !id) {
+    return { ok: false, code: 'provider_error', message: 'Meshy did not return a task id.' };
+  }
+
+  const deadline = Date.now() + 300_000;
+  while (Date.now() < deadline) {
+    const result = await fetchMeshyTask(`${ENDPOINTS.meshy.task}/${encodeURIComponent(id)}`, { headers });
+    if (!result.ok) return result;
+    const { status, output, task_error } = result.task;
+    if (status === 'SUCCEEDED') {
+      const url = meshyAssetUrl(output?.model_urls?.glb);
+      if (!url) {
+        return { ok: false, code: 'provider_error', message: 'Meshy completed but did not return an allowed GLB download URL.' };
+      }
+      const dl = await fetchBytes(url.href, { headers: userAgent, signal: AbortSignal.timeout(60_000) }).catch(() => null);
+      if (!dl) return { ok: false, code: 'network', message: 'Could not download the Meshy model.' };
+      if (!dl.ok) return dl;
+      return { ok: true, base64: toBase64(dl.bytes), mime: 'model/gltf-binary', extension: 'glb' };
+    }
+    if (status === 'FAILED' || status === 'CANCELED') {
+      const message = typeof task_error?.message === 'string' ? task_error.message.slice(0, 400) : '';
+      return { ok: false, code: 'provider_error', message: message || `Meshy 3D task ${status.toLowerCase()}.` };
+    }
+    if (status !== 'PENDING' && status !== 'IN_PROGRESS') {
+      return { ok: false, code: 'provider_error', message: 'Meshy returned an unknown task status.' };
+    }
+    await sleep(3000);
+  }
+  return { ok: false, code: 'timeout', message: 'Meshy 3D generation timed out.' };
+}
+
 export function registerAiMediaProxyIpc(): void {
   handle('ai:video', async (_event, request: unknown): Promise<MediaResult> => {
     const { prompt, durationSec, model, aspect } = (request ?? {}) as { prompt?: unknown; durationSec?: unknown; model?: unknown; aspect?: unknown };
@@ -265,10 +365,12 @@ export function registerAiMediaProxyIpc(): void {
   });
 
   handle('ai:3d', async (_event, request: unknown): Promise<MediaResult> => {
-    const { prompt } = (request ?? {}) as { prompt?: unknown };
+    const { prompt, provider } = (request ?? {}) as { prompt?: unknown; provider?: unknown };
     if (typeof prompt !== 'string') {
       return { ok: false, code: 'bad_request', message: 'A text prompt is required.' };
     }
-    return generate3dTripo(prompt);
+    if (provider === 'meshy') return generate3dMeshy(prompt);
+    if (provider === undefined || provider === 'tripo') return generate3dTripo(prompt);
+    return { ok: false, code: 'bad_request', message: 'Unknown 3D generation provider.' };
   });
 }

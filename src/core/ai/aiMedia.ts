@@ -7,12 +7,10 @@
 
 import { api, isAuthenticated } from '@core/api/client';
 import { aiRunsThroughBackend } from '@core/config/edition';
-import type { AiMediaResult } from '@app-types/motionEditor';
+import type { AiMediaResult, Model3dProvider } from '@app-types/motionEditor';
 import { AiTransportError } from './aiTransport';
 import { PREVIEW_VIDEO_MODEL } from '@motion/ai-tools';
 import { previewVideoBytes } from './aiMediaMock';
-
-export type MediaProviderId = 'fal' | 'elevenlabs' | 'tripo';
 
 export interface GenerateVideoRequest {
   prompt: string;
@@ -29,6 +27,7 @@ export interface GenerateSpeechRequest {
 
 export interface Generate3dRequest {
   prompt: string;
+  provider?: Model3dProvider;
 }
 
 function shell() {
@@ -99,11 +98,11 @@ export async function generateSpeechBytes(req: GenerateSpeechRequest): Promise<A
 }
 
 export async function generate3dBytes(req: Generate3dRequest): Promise<AiMediaResult> {
-  if (aiRunsThroughBackend()) return viaBackend('/ai/3d', req);
+  if (aiRunsThroughBackend()) return viaBackend('/ai/3d', { prompt: req.prompt });
   if (!localMediaAvailable()) {
     throw new AiTransportError(
       'unsupported',
-      '3D generation needs the desktop app with a Tripo key in Settings → Assistant → Media.',
+      '3D generation needs the desktop app with a Tripo or Meshy key in Settings → Assistant → Media.',
     );
   }
   return viaShell('model3d', req);
